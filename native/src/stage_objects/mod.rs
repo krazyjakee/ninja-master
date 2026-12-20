@@ -569,7 +569,7 @@ impl StageObjects {
             CRUSHER => self.update_crusher(object, cx, events),
             BOUNCER => self.update_bouncer(object, cx, events),
             LASER => self.update_laser(object, cx, events),
-            CLIMB_PLATFORM => self.update_climb_platform(object, cx),
+            CLIMB_PLATFORM => Self::update_climb_platform(object, cx.player),
             DISAPPEARING_PLATFORM => self.update_disappearing_platform(object, cx),
             _ => true,
         });

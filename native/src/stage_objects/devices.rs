@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     combat::{Combat, Hitbox, Motion},
-    movement::{Material, PlayerEvent, WallProbe},
+    movement::{Material, Player, PlayerEvent, WallProbe},
 };
 
 impl Object {
@@ -629,13 +629,16 @@ impl StageObjects {
     }
 
     /// Type `$10` (`$2A26C`): a constant-speed platform in the 6-1 climb.
-    pub(super) fn update_climb_platform(&self, object: &mut Object, cx: &mut Context) -> bool {
+    pub(super) fn update_climb_platform(object: &mut Object, player: &mut Player) -> bool {
         if object.offscreen {
             return false;
         }
-        object.motion.vy = i32::from(object.param as i16) << 12;
-        if std::mem::take(&mut object.touched) && cx.player.position().1 - object.y <= 16 {
-            cx.player.y = object.carried_y(0);
+        // The high byte selects the rock mapping at spawn; the unsigned low
+        // byte carries its downward speed in sixteenths of a pixel per tick.
+        // Mixing the mapping bit into the speed adds 16 pixels per tick.
+        object.motion.vy = i32::from(object.param & 0xff) << 12;
+        if std::mem::take(&mut object.touched) && player.position().1 - object.y <= 16 {
+            player.y = object.carried_y(0);
         }
         true
     }
@@ -665,5 +668,71 @@ impl StageObjects {
             cx.player.y = object.y * UNIT;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod climb_platform_tests {
+    use super::*;
+
+    // Synthetic list-6 rocks with the two mapping flags; no cartridge needed.
+    fn rock(param: u16) -> Object {
+        Object {
+            record: 0,
+            kind: super::super::CLIMB_PLATFORM,
+            x: 100,
+            y: 200,
+            mapping: 0x108 + (param >> 8 & 1),
+            priority: true,
+            material: 7,
+            collidable: true,
+            hitbox: Hitbox::NONE,
+            x_window: (0, 0),
+            y_window: (0, 0),
+            motion: Motion::default(),
+            param,
+            offscreen: false,
+            touched: false,
+            saved_player_y: 0,
+            saved_screen_y: 0,
+            state: 0,
+            counter: 0,
+            auxiliary: 0,
+            step: 0,
+            room: None,
+        }
+    }
+
+    #[test]
+    fn climb_rock_mapping_does_not_change_fall_speed_or_rider_carry() {
+        for param in [0x0078, 0x0178] {
+            let mut rock = rock(param);
+            let mut rider = Player::new(rock.x, rock.y);
+            for tick in 1..=12 {
+                rock.touched = true;
+                assert!(StageObjects::update_climb_platform(&mut rock, &mut rider));
+                // The live handler precedes the sprite pass's 16.16 integration.
+                rock.motion.step(&mut rock.x, &mut rock.y);
+                assert_eq!(rock.motion.vy, 0x78000, "param {param:04x}");
+                assert_eq!(rider.y, 200 * UNIT + tick * 15 * UNIT / 2);
+                assert_eq!(rider.y, rock.y * UNIT + i32::from(rock.motion.fy >> 8));
+                // Against a descending 7 px/tick camera, the rock drifts
+                // only half a pixel per tick (not 16.5).
+                let expected_screen_y = 200 * UNIT + tick * UNIT / 2;
+                assert_eq!(rider.y - tick * 7 * UNIT, expected_screen_y);
+            }
+        }
+    }
+
+    #[test]
+    fn climb_rock_speed_is_unsigned_and_untouched_player_is_not_carried() {
+        for param in [0x0080, 0x0180] {
+            let mut rock = rock(param);
+            let mut player = Player::new(rock.x, rock.y);
+            assert!(StageObjects::update_climb_platform(&mut rock, &mut player));
+            rock.motion.step(&mut rock.x, &mut rock.y);
+            assert_eq!(rock.y, 208, "param {param:04x}");
+            assert_eq!(player.y, 200 * UNIT);
+        }
     }
 }
