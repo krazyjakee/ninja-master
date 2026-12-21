@@ -1,0 +1,2 @@
+# The editor serializes sample layouts with LF on all platforms.
+native/sample-expansions/**/*.txt text eol=lf
