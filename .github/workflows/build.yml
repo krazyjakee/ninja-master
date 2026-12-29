@@ -96,7 +96,7 @@ jobs:
           "$sdl/lib/x64" >> $env:GITHUB_PATH
       - name: Install Rust
         run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -134,7 +134,7 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy --locked --manifest-path native/Cargo.toml --all-targets
       - name: Test packaging
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' || runner.os == 'macOS'
         run: python -m unittest discover -s tools -p 'test_*.py'
       - name: Build
         run: cargo build --locked --release --manifest-path native/Cargo.toml
@@ -160,13 +160,13 @@ jobs:
         run: docker run --rm -v "$PWD/obj/dist:/packages:ro" fedora:latest bash -c 'dnf install -y /packages/*.rpm && ninja-master --demo --headless --frames 120'
       - name: Upload failed installer logs
         if: failure() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-installer-logs
           path: obj/dist/*.log
           if-no-files-found: ignore
       - name: Upload packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ninja-master-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
@@ -186,7 +186,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true

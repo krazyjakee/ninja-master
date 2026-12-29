@@ -1,9 +1,11 @@
 """Release layout, integrity metadata, desktop installation and ROM exclusion."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -14,11 +16,29 @@ from install_desktop import install, exec_quote
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def macos_fixture(binary):
+    # Exercise the real dependency rewriting and signing steps on macOS.
+    sdk = binary.parent / "sdk"
+    sdk.mkdir()
+    (sdk / "LICENSE.txt").write_text("Synthetic library license.\n")
+    library = sdk / "libSDL2.dylib"
+    subprocess.run(["cc", "-dynamiclib", "-install_name", "@rpath/libSDL2.dylib",
+                    "-o", library, "-x", "c", "-"],
+                   input=b"int fixture(void) { return 0; }\n", check=True)
+    subprocess.run(["cc", "-Wl,-headerpad_max_install_names", library,
+                    "-o", binary, "-x", "c", "-"],
+                   input=b"int fixture(void); int main(void) { return fixture(); }\n", check=True)
+    return sdk
+
+
 class PackageTests(unittest.TestCase):
-    def package(self, platform, binary, output, *extra):
+    def package(self, platform, binary, output, *extra, sdk=None):
+        env = dict(os.environ, PYTHON=sys.executable)
+        if sdk is not None:
+            env["SDL2_ROOT"] = str(sdk)
         return subprocess.run([str(ROOT / "tools/package.sh"), platform, str(binary),
                                "--out", str(output), "--version", "0.1.0-test", *extra],
-                              capture_output=True, text=True)
+                              env=env, capture_output=True, text=True)
 
     def test_release_layouts_and_integrity(self):
         with tempfile.TemporaryDirectory(prefix="ninja-package-") as tmp:
@@ -33,7 +53,11 @@ class PackageTests(unittest.TestCase):
                 with self.subTest(platform=platform):
                     output = tmp / platform
                     extra = ["--sdl-dll", str(dll), "--sdl-license", str(sdl_license)] if platform == "windows" else []
-                    result = self.package(platform, binary, output, *extra)
+                    if platform == "macos" and sys.platform == "darwin":
+                        executable = tmp / "macos-fixture"
+                        result = self.package(platform, executable, output, sdk=macos_fixture(executable))
+                    else:
+                        result = self.package(platform, binary, output, *extra)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     extension = "*.zip" if platform == "windows" else "*.tar.gz"
                     archive = next(output.glob(extension))
@@ -61,7 +85,7 @@ class PackageTests(unittest.TestCase):
                     self.assertTrue((package / "assets/banner.svg").is_file())
                     if platform == "linux":
                         installed = install(package, tmp / "xdg")
-                        self.assertIn(exec_quote(str(package / "play.sh")), installed.read_text())
+                        self.assertIn(exec_quote(str(package.resolve() / "play.sh")), installed.read_text())
                         self.assertTrue((tmp / "xdg/icons/hicolor/256x256/apps/ninja-master.png").exists())
                     elif platform == "macos":
                         contents = package / "Ninja Master.app/Contents"
@@ -69,6 +93,9 @@ class PackageTests(unittest.TestCase):
                         self.assertTrue((contents / "MacOS" / plist['CFBundleExecutable']).exists())
                         self.assertTrue((contents / "Resources" / plist['CFBundleIconFile']).exists())
                         self.assertIn("Ninja Master.app/Contents/MacOS/ninja-master-native", (package / "play.sh").read_text())
+                        if sys.platform == "darwin":
+                            self.assertTrue((contents / "Frameworks/libSDL2.dylib").is_file())
+                            subprocess.run([contents / "MacOS" / plist["CFBundleExecutable"]], check=True)
                     else:
                         self.assertIn(b"\r\n", (package / "play.bat").read_bytes())
 
