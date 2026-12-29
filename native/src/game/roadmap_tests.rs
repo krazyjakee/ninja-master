@@ -250,3 +250,87 @@ fn disabled_shurikens_and_empty_technique_selection_survive_lifecycle() {
     assert!(game.options.shurikens_disabled());
     assert_eq!(game.ammo(), 0);
 }
+
+#[test]
+fn slash_recoil_replaces_the_step_in_both_directions_even_when_blocked() {
+    let origin = 128 * UNIT + UNIT / 2;
+    for (step, recoil) in [(2, -2), (-2, 2), (2, 0), (-2, 0), (0, -2)] {
+        let mut player = Player::new(128, 496);
+        player.velocity_x = step * UNIT;
+        player.x = origin + player.velocity_x;
+        player.replace_horizontal_step(recoil * UNIT);
+        assert_eq!(player.x, origin + recoil * UNIT);
+        assert_eq!(player.velocity_x, recoil * UNIT);
+    }
+}
+
+#[test]
+#[ignore = "requires the user-supplied US cartridge"]
+fn leaving_crouch_waits_one_tick_before_walking() {
+    use crate::movement::state;
+    PlayerAssets::load(&cartridge("us")).unwrap();
+    let mut player = Player::new(96, 496);
+    player.tick(Input::default(), &Floor);
+    player.tick(crate::input::press(Button::Down), &Floor);
+    assert_eq!(player.animator.state, state::CROUCH);
+    player.tick(crate::input::press(Button::Right), &Floor);
+    assert_eq!(player.animator.state, state::IDLE);
+    assert_eq!(player.x, 96 * UNIT);
+    player.tick(
+        Input {
+            held: Button::Right.mask(),
+            pressed: 0,
+        },
+        &Floor,
+    );
+    assert_eq!(player.animator.state, state::WALK);
+    assert_eq!(player.x, 96 * UNIT + crate::movement::WALK_SPEED);
+}
+
+#[test]
+#[ignore = "requires the user-supplied US cartridge"]
+fn cave_boss_running_slash_recoils_through_the_last_attack_frame() {
+    use crate::movement::state;
+    let rom = cartridge("us");
+    let mut game = Game::load_stage(&rom, StageId::new(1, 3, 0)).unwrap();
+    // Synchronize with the US capture at the start of the boss's walk step.
+    let boss = (0..600)
+        .find_map(|_| {
+            Mode::tick(&mut game, Input::default());
+            game.combat.enemies.iter().position(|e| {
+                game.combat.spawns[e.spawn].kind == crate::bosses::BOSS_KIND
+                    && e.routine == 4
+                    && e.x == 180
+                    && e.timer == 15
+            })
+        })
+        .expect("boss did not reach the starting position");
+    assert_eq!(game.player.position(), (32, 496));
+
+    // Right, release, Right again to run, then B on tick 14. In the
+    // cartridge trace the boss takes three points on 35 and pushes Joe back
+    // from X 129 to 87 on ticks 37..=57 while state 29 keeps advancing.
+    let tape = crate::input::parse_tape("2*3\n0\n2*10\n34\n2*46").unwrap();
+    for (tick, input) in tape.into_iter().enumerate() {
+        Mode::tick(&mut game, input);
+        let p = &game.player;
+        assert_eq!(
+            game.combat.enemies[boss].health,
+            if tick < 35 { 12 } else { 9 }
+        );
+        if (14..=57).contains(&tick) {
+            assert_eq!(p.animator.state, state::DASH_KICK);
+            assert_eq!(p.animator.cursor as usize, (tick - 13) * 64);
+        }
+        if (37..=57).contains(&tick) {
+            assert_eq!(p.velocity_x, -2 * UNIT, "tick {tick}");
+            assert_eq!(p.position().0, 129 - 2 * (tick as i32 - 36));
+        }
+        match tick {
+            58 => assert_eq!((p.animator.state, p.position().0), (state::CROUCH, 87)),
+            59 => assert_eq!((p.animator.state, p.position().0), (state::IDLE, 87)),
+            60 => assert_eq!((p.animator.state, p.position().0), (state::WALK, 89)),
+            _ => {}
+        }
+    }
+}

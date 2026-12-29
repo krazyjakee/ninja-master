@@ -36,6 +36,13 @@ impl Game {
                 Signal::PushPlayer(pixels) => {
                     self.player.x += pixels * crate::movement::NATIVE_UNIT;
                 }
+                Signal::SlashRecoil(pixels) => {
+                    // Native movement has already integrated the dash step.
+                    // Replace it before list 3 positions the sword.
+                    self.player.replace_horizontal_step(pixels * UNIT);
+                    self.clamp_player_to_screen();
+                    self.combat.set_player_anchors(Some(self.player.anchors()));
+                }
                 Signal::PushVelocity(push) => self.player.push = push,
                 Signal::HoldPlayer((x, y)) => {
                     self.player.x = x * UNIT + self.player.x.rem_euclid(UNIT);
