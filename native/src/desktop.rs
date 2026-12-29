@@ -826,7 +826,7 @@ pub(super) fn run(
                 total_ticks += 1;
                 if let Scene::Play(modes) = &mut *scene {
                     if total_ticks.is_multiple_of(300) {
-                        modes.checkpoint();
+                        modes.autosave();
                     }
                     if let Some(mut game_options) = modes.options() {
                         // Secret invincibility is run state, never an application default.

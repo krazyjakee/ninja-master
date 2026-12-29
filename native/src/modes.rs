@@ -477,6 +477,17 @@ impl Modes {
             self.profile.observe(&game.run);
         }
         self.profile.flush();
+        self.save_continue();
+    }
+
+    /// Called after tick() has credited this frame's progress. Finish the
+    /// resume file first so its rename cannot block on a concurrent disk sync.
+    pub fn autosave(&mut self) {
+        self.save_continue();
+        self.profile.autosave();
+    }
+
+    fn save_continue(&mut self) {
         if self.current.name() == "Demo"
             || self
                 .game()

@@ -407,7 +407,13 @@ impl Frame {
                 }
             }
             for (&entry, out) in row.iter().zip(out.as_chunks_mut::<3>().0) {
-                *out = resolve_entry(entry, &table, &self.blends, &tints);
+                // Most pixels are simple palette lookups. Keep the recursive
+                // blend resolver out of that path.
+                *out = if entry < TINT {
+                    table[entry as usize]
+                } else {
+                    resolve_entry(entry, &table, &self.blends, &tints)
+                };
             }
         }
         rgb
@@ -567,6 +573,39 @@ impl Frame {
                 y as usize * self.width + x as usize,
                 slot.0 << 4 | u32::from(index & 15),
             );
+        }
+    }
+
+    /// A visible run from a single packed tile row, already clipped to
+    /// the viewport by the native plane renderer.
+    #[inline]
+    pub(crate) fn native_plane_run(
+        &mut self,
+        screen: (i32, usize),
+        row: &[u8],
+        slot: Slot,
+        columns: std::ops::Range<usize>,
+        flip: bool,
+    ) {
+        debug_assert!(self.hd.is_none());
+        let x = (screen.0 + self.origin_x) as usize;
+        debug_assert!(x + columns.len() <= self.width);
+        let start = screen.1 * self.width + x;
+        if start >= self.end {
+            return;
+        }
+        self.rgb.take();
+        for (i, px) in columns.enumerate() {
+            let px = if flip { 7 - px } else { px };
+            let packed = row[px / 2];
+            let color = if px.is_multiple_of(2) {
+                packed >> 4
+            } else {
+                packed & 15
+            };
+            if color != 0 {
+                self.put_native(start + i, slot.0 << 4 | u32::from(color));
+            }
         }
     }
 
@@ -739,6 +778,7 @@ impl Frame {
             return;
         }
         self.invalidate();
+        let native_only = self.hd.is_none() || replacement.is_some();
         let base = slot.0 << 4;
         for dy in lines.filter(|dy| rows & (1 << dy) != 0) {
             let sy = (if flip.y { 7 - dy } else { dy }) as usize;
@@ -753,7 +793,7 @@ impl Frame {
                 };
                 if index != 0 {
                     let at = row + (x + dx) as usize;
-                    if replacement.is_some() {
+                    if native_only {
                         self.put_native(at, base | u32::from(index));
                     } else {
                         self.put(at, base | u32::from(index));
