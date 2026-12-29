@@ -1,6 +1,7 @@
 """Native installer payload, upgrade identity and cartridge exclusion tests."""
 import hashlib
 import json
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 from bundle_macos import dependencies, minimum_version
 from package_installers import WIX, deb, linux_tree, validate, wix_source
+from verify_installation import verify_macos_minimum
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -116,12 +118,51 @@ Load command 2
           cmd LC_BUILD_VERSION
         minos 15.0
           sdk 26.0
+       ntools 1
+         tool LD
+      version 1167.5
 Load command 3
           cmd LC_SOURCE_VERSION
       version 9000.1.0
 """
         with patch("bundle_macos.subprocess.check_output", return_value=output):
             self.assertEqual(minimum_version(Path("synthetic.dylib")), (15, 0))
+
+    def test_macos_legacy_and_universal_minimum_versions(self):
+        output = """/bundle/SDL2 (architecture arm64):
+Load command 1
+          cmd LC_BUILD_VERSION
+        minos 15.0
+          sdk 26.0
+         tool LD
+      version 1167.5
+/bundle/SDL2 (architecture x86_64):
+Load command 1
+          cmd LC_VERSION_MIN_MACOSX
+      version 10.13
+          sdk 10.15
+"""
+        with patch("bundle_macos.subprocess.check_output", return_value=output):
+            self.assertEqual(minimum_version(Path("synthetic.dylib")), (15, 0))
+        with patch("bundle_macos.subprocess.check_output", return_value=output.replace("10.13", "16.1")):
+            self.assertEqual(minimum_version(Path("synthetic.dylib")), (16, 1))
+        with patch("bundle_macos.subprocess.check_output", return_value=output.split("/bundle/SDL2 (architecture x86_64):")[1]):
+            self.assertEqual(minimum_version(Path("synthetic.dylib")), (10, 13))
+
+    def test_macos_bundle_minimum_must_match_supported_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Ninja Master.app"
+            contents = app / "Contents"
+            contents.mkdir(parents=True)
+            plist = contents / "Info.plist"
+            with patch("verify_installation.subprocess.check_output", return_value="15.7.2\n"):
+                plist.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": "15.0"}))
+                verify_macos_minimum(app)
+                for bad in ("1167.5", "16.0", "11.0"):
+                    with self.subTest(minimum=bad):
+                        plist.write_bytes(plistlib.dumps({"LSMinimumSystemVersion": bad}))
+                        with self.assertRaisesRegex(RuntimeError, "LSMinimumSystemVersion"):
+                            verify_macos_minimum(app)
 
     def test_macos_universal_library_headers_are_not_dependencies(self):
         output = """/bundle/SDL2 (architecture x86_64):
