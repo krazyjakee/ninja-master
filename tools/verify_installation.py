@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 from pathlib import Path
+import plistlib
 import shutil
 import struct
 import subprocess
@@ -60,6 +61,15 @@ def windows(installer, workspace):
         raise RuntimeError("MSI left its executable behind; see msi-install.log and msi-uninstall.log")
 
 
+def verify_macos_minimum(app):
+    info = plistlib.loads((Path(app) / "Contents/Info.plist").read_bytes())
+    minimum = info["LSMinimumSystemVersion"]
+    host = subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()
+    if not (15, 0) <= tuple(map(int, minimum.split("."))) <= tuple(map(int, host.split("."))):
+        raise RuntimeError(f"LSMinimumSystemVersion {minimum} is outside the supported range 15.0–{host}")
+    print(f"Verified macOS minimum system version {minimum} on {host}", flush=True)
+
+
 def macos(image, workspace):
     mount = workspace / "mounted"
     mount.mkdir()
@@ -68,6 +78,7 @@ def macos(image, workspace):
     try:
         installed = workspace / "Ninja Master.app"
         shutil.copytree(mount / "Ninja Master.app", installed, symlinks=True)
+        verify_macos_minimum(installed)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(installed)], check=True)
         run(installed / "Contents/MacOS/ninja-master-native")
     finally:
@@ -98,6 +109,8 @@ def main():
         assert manifest["platform"] == args.platform and manifest["architecture"] == args.arch
         executable = stage / manifest["executable"]
         architecture(executable, args.platform, args.arch)
+        if args.platform == "macos":
+            verify_macos_minimum(executable.parents[2])
         run(executable)
         if args.platform == "windows":
             windows(selected[".msi"], workspace)

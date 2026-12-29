@@ -20,12 +20,16 @@ def system_library(name):
 def minimum_version(path):
     output = subprocess.check_output(["otool", "-l", str(path)], text=True)
     versions = []
-    deployment = False
+    deployment_field = None
     for line in output.splitlines():
         text = line.strip()
-        if text.startswith("cmd "):
-            deployment = text in {"cmd LC_BUILD_VERSION", "cmd LC_VERSION_MIN_MACOSX"}
-        if deployment and re.match(r"(?:minos|version) \d", text):
+        if text.startswith("Load command "):
+            deployment_field = None
+        elif text.startswith("cmd "):
+            # LC_BUILD_VERSION also contains tool version entries, not OS versions.
+            deployment_field = {"cmd LC_BUILD_VERSION": "minos",
+                                "cmd LC_VERSION_MIN_MACOSX": "version"}.get(text)
+        if deployment_field and re.match(rf"{deployment_field}\s+\d", text):
             versions.append(text.split()[1])
     return max((tuple(map(int, v.split("."))) for v in versions), default=(11, 0))
 
