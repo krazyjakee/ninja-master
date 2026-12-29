@@ -742,21 +742,13 @@ impl Viewer {
                     }
                     let row = &self.assets.tiles[usize::from(attr & 0x7ff)].0[py * 4..py * 4 + 4];
                     let slot = slots[usize::from((attr >> 13) & 3)];
-                    for i in 0..run {
-                        let mut px = first + i;
-                        if attr & 0x800 != 0 {
-                            px = 7 - px;
-                        }
-                        let byte = row[px / 2];
-                        let color = if px.is_multiple_of(2) {
-                            byte >> 4
-                        } else {
-                            byte & 15
-                        };
-                        if color != 0 {
-                            frame.index_pixel(sx + i as i32, line as i32, slot, color);
-                        }
-                    }
+                    frame.native_plane_run(
+                        (sx, line),
+                        row,
+                        slot,
+                        first..first + run,
+                        attr & 0x800 != 0,
+                    );
                 }
                 sx += run as i32;
             }

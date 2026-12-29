@@ -438,3 +438,38 @@ fn fades_step_cram_nibbles_like_the_cartridge() {
     frame.fade(Fade::Out(FADE_STEPS));
     assert!(frame.rgb().iter().all(|&c| c == 0));
 }
+
+#[test]
+fn native_plane_runs_match_individual_pixel_writes() {
+    let mut actual = Frame::new(crate::WIDE_WIDTH);
+    let mut expected = Frame::new(crate::WIDE_WIDTH);
+    let palette = std::array::from_fn(|i| [i as u8, 1, 2]);
+    let row = [0x12, 0x03, 0x45, 0x67];
+    let left = actual.view_left();
+    let right = actual.view_right();
+    for frame in [&mut actual, &mut expected] {
+        frame.clear([10, 20, 30]);
+        frame.mark_high_sprites(true);
+        frame.pixel(left + 1, 0, [255; 3]);
+        frame.mark_high_sprites(false);
+        frame.behind_high_sprites(true);
+        frame.clip_lines(Some(2));
+        frame.rgb(); // Cache the pre-draw frame to exercise invalidation.
+    }
+    let a = actual.slot(PaletteRef::Fixed(&palette));
+    let b = expected.slot(PaletteRef::Fixed(&palette));
+    for (x, y, columns, flip) in [
+        (left, 0, 0..8, false),
+        (right - 5, 1, 2..7, true),
+        (0, 2, 0..8, false),
+    ] {
+        actual.native_plane_run((x, y), &row, a, columns.clone(), flip);
+        for (offset, col) in columns.enumerate() {
+            let index = [1, 2, 0, 3, 4, 5, 6, 7][if flip { 7 - col } else { col }];
+            if index != 0 {
+                expected.index_pixel(x + offset as i32, y as i32, b, index);
+            }
+        }
+    }
+    assert_eq!(actual.rgb(), expected.rgb());
+}
