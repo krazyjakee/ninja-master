@@ -122,7 +122,6 @@ fn notification_queue_displays_every_unlock_for_four_seconds() {
         p.notice_ticks, 240,
         "profile browsing pauses the popup timer"
     );
-    assert_eq!(p.last_flush, 1, "persistence still advances while browsing");
     for _ in 0..239 {
         p.tick();
     }
@@ -137,4 +136,49 @@ fn notification_queue_displays_every_unlock_for_four_seconds() {
 #[test]
 fn formatted_playtime_does_not_wrap_at_24_hours() {
     assert_eq!(duration(60 * 60 * 60 * 25 + 60 * 61), "25:01:01");
+}
+
+#[test]
+fn autosave_completion_does_not_discard_newer_progress() {
+    let path = path("ordered");
+    let mut p = Profile::load(Some(path.clone()));
+    let mut run = Run::default();
+    p.begin(&mut run);
+    run.stats.ticks = 300;
+    p.observe(&run);
+    p.autosave();
+    assert!(p.pending.is_some());
+    assert!(!p.dirty);
+
+    run.stats.ticks = 600;
+    p.observe(&run);
+    p.autosave(); // No second writer while the first handle is outstanding.
+    p.finish_save();
+    assert_eq!(Profile::load(Some(path.clone())).data.lifetime.ticks, 300);
+    assert!(p.dirty);
+    p.autosave();
+    run.stats.ticks = 601;
+    p.observe(&run);
+    drop(p); // Join the older writer and commit the latest tick.
+    assert_eq!(Profile::load(Some(path.clone())).data.lifetime.ticks, 601);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn failed_autosave_reports_the_error_and_retries_on_flush() {
+    let dir = path("retry");
+    let file = dir.join("profile.json");
+    let mut p = Profile::load(Some(file.clone()));
+    std::fs::write(&dir, b"blocking directory creation").unwrap();
+    p.begin(&mut Run::default());
+    p.autosave();
+    p.finish_save();
+    assert!(p.dirty);
+    assert!(p.status.starts_with("PROFILE SAVE ERROR:"));
+    std::fs::remove_file(&dir).unwrap();
+    p.flush();
+    assert!(!p.dirty);
+    assert!(p.status.is_empty());
+    assert_eq!(Profile::load(Some(file)).data.next_run, 1);
+    std::fs::remove_dir_all(dir).unwrap();
 }

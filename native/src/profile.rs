@@ -157,7 +157,7 @@ pub struct Profile {
     pub status: String,
     readonly: bool,
     dirty: bool,
-    last_flush: u64,
+    pending: Option<std::thread::JoinHandle<Result<(), String>>>,
     pub(crate) notices: VecDeque<usize>,
     pub(crate) notice_ticks: u16,
 }
@@ -261,34 +261,76 @@ impl Profile {
         self.observe(run);
         self.flush();
     }
+    fn write(path: &std::path::Path, data: &Data) -> Result<(), String> {
+        use std::io::Write;
+        let parent = path.parent().ok_or("profile path has no parent")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
+        let temporary = path.with_extension("json.tmp");
+        let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        std::fs::rename(temporary, path).map_err(|e| e.to_string())
+    }
+
+    fn saved(&mut self, result: Result<(), String>) {
+        // Only clear dirty when taking a snapshot. Gameplay can change the
+        // profile while an older snapshot is being written.
+        match result {
+            Ok(()) => self.status.clear(),
+            Err(error) => {
+                self.dirty = true;
+                self.status = format!("PROFILE SAVE ERROR: {error}");
+            }
+        }
+    }
+
+    fn finish_save(&mut self) {
+        if let Some(writer) = self.pending.take() {
+            self.saved(
+                writer
+                    .join()
+                    .unwrap_or_else(|_| Err("profile writer panicked".into())),
+            );
+        }
+    }
+
+    /// Only one writer may own the temporary file. A slow save leaves new
+    /// changes dirty for the next autosave or explicit flush.
+    pub(crate) fn autosave(&mut self) {
+        if self.pending.is_some() || !self.dirty || self.readonly {
+            return;
+        }
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        self.data.version = 1;
+        let snapshot = self.data.clone();
+        match std::thread::Builder::new()
+            .name("profile-save".into())
+            .spawn(move || Self::write(&path, &snapshot))
+        {
+            Ok(writer) => {
+                self.dirty = false;
+                self.pending = Some(writer);
+            }
+            Err(error) => self.saved(Err(error.to_string())),
+        }
+    }
+
+    /// Explicit saves and shutdown wait for any older snapshot first.
     pub fn flush(&mut self) {
+        self.finish_save();
         if !self.dirty || self.readonly {
             return;
         }
-        let Some(path) = &self.path else {
-            return;
-        };
-        let result = (|| -> Result<(), String> {
-            let parent = path.parent().ok_or("profile path has no parent")?;
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            self.data.version = 1;
-            let bytes = serde_json::to_vec_pretty(&self.data).map_err(|e| e.to_string())?;
-            let temporary = path.with_extension("json.tmp");
-            use std::io::Write;
-            let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
-            file.write_all(&bytes).map_err(|e| e.to_string())?;
-            file.sync_all().map_err(|e| e.to_string())?;
-            std::fs::rename(temporary, path).map_err(|e| e.to_string())?;
-            Ok(())
-        })();
-        match result {
-            Ok(()) => {
-                self.dirty = false;
-                self.status.clear();
-            }
-            Err(error) => self.status = format!("PROFILE SAVE ERROR: {error}"),
-        }
+        let Some(path) = &self.path else { return };
+        self.data.version = 1;
+        self.dirty = false;
+        self.saved(Self::write(path, &self.data));
     }
+
     pub(crate) fn tick(&mut self) {
         self.advance(true);
     }
@@ -296,6 +338,13 @@ impl Profile {
         self.advance(false);
     }
     fn advance(&mut self, show_notices: bool) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+        {
+            self.finish_save();
+        }
         if show_notices {
             if self.notice_ticks > 0 {
                 self.notice_ticks -= 1;
@@ -306,11 +355,6 @@ impl Profile {
             if self.notice_ticks == 0 && !self.notices.is_empty() {
                 self.notice_ticks = 240;
             }
-        }
-        self.last_flush += 1;
-        if self.last_flush >= 300 {
-            self.last_flush = 0;
-            self.flush();
         }
     }
 }
