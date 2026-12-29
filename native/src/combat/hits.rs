@@ -287,6 +287,9 @@ pub enum Signal {
     /// Whole pixels added to the player's X word (`addq.w #n,$20(a3)`), as
     /// the 1-1 arena gate (`$1C51E`) shoves a player that touches it.
     PushPlayer(i32),
+    /// Boss1 (`$2A988`) replaces this tick's horizontal velocity in pixels
+    /// before `Object_Integrate`. A blocked recoil writes zero.
+    SlashRecoil(i32),
     /// `$19F56`: the ground grabber writes the player's position words
     /// and clears both velocities and accelerations.
     HoldPlayer((i32, i32)),

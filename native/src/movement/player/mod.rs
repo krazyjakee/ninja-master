@@ -325,6 +325,11 @@ impl Player {
     pub fn position(&self) -> (i32, i32) {
         (self.x.div_euclid(UNIT), self.y.div_euclid(UNIT))
     }
+    /// Apply a late write to `obj_vel_x` as if it preceded `Object_Integrate`.
+    pub(crate) fn replace_horizontal_step(&mut self, velocity: i32) {
+        self.x += velocity - self.velocity_x;
+        self.velocity_x = velocity;
+    }
     /// Where the last update left `obj_x`/`obj_y` before `Object_Integrate`
     /// (in `Objects_BuildSprites`, after the attacks' update) added the
     /// velocities: the handlers' direct writes are in (the air stab's lift,

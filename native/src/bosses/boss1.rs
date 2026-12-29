@@ -678,21 +678,20 @@ impl Boss1 {
             self.retreat(cx, e, player_left);
             return;
         }
-        if cx
-            .player_state
-            .is_some_and(|state| state == 29 || self.slashing.get(state) == Some(&1))
-        {
-            // $2A97C: a slashing Joe recoils two pixels, after $1F520's
-            // leading-foot terrain probe. Preserve the boss's facing sign.
+        if cx.player_state.is_some_and(|state| {
+            state == crate::movement::state::DASH_KICK || self.slashing.get(state) == Some(&1)
+        }) {
+            // $2A97C replaces obj_vel_x, even when $1F520 clears it
+            // because the leading foot would enter solid terrain.
             let dx: i32 = if player_left { -2 } else { 2 };
             let width = cx.player_body.map_or(15, |body| body.half_width);
-            if !terrain.object_solid_at(
+            let blocked = terrain.object_solid_at(
                 cx.player_at.0 + width * dx.signum() + dx,
                 cx.player_at.1 - 1,
                 cx.current_high_priority(),
-            ) {
-                cx.signals.push(crate::combat::Signal::PushPlayer(dx));
-            }
+            );
+            let recoil = if blocked { 0 } else { dx };
+            cx.signal(crate::combat::Signal::SlashRecoil(recoil));
         }
         e.vars[HOLD] -= 1;
         if e.vars[HOLD] > 0 {

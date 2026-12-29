@@ -430,6 +430,9 @@ impl Player {
                 JUMP if self.grounded && !jump.launch && !jump.requested => 0,
                 id if id >= NINJUTSU => 0, // $21A62
                 _ if jump.preparing && !jump.requested => 0,
+                // $1FF98 -> $21804 clears X velocity on the way to idle. A held
+                // direction starts walking on the next update.
+                CROUCH | CRAWL if handler_state == IDLE => 0,
                 _ if self.crouching => direction * SLOW_SPEED, // State 9 crawl uses $217C4.
                 _ => horizontal.velocity,
             }
