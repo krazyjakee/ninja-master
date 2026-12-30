@@ -78,6 +78,7 @@ def linux_tree(stage, destination):
 set -eu
 export NINJA_MASTER_ART_PACKS="${NINJA_MASTER_ART_PACKS:-${XDG_DATA_HOME:-$HOME/.local/share}/ninja-master/art-packs}"
 export NINJA_MASTER_AUDIO_PACKS="${NINJA_MASTER_AUDIO_PACKS:-${XDG_DATA_HOME:-$HOME/.local/share}/ninja-master/audio-packs}"
+export NINJA_MASTER_EXPANSIONS="${NINJA_MASTER_EXPANSIONS:-${XDG_DATA_HOME:-$HOME/.local/share}/ninja-master/expansions}"
 exec /usr/lib/ninja-master/ninja-master-native "$@"
 ''')
     launcher.chmod(0o755)
