@@ -1,6 +1,7 @@
 """Native installer payload, upgrade identity and cartridge exclusion tests."""
 import hashlib
 import json
+import os
 import plistlib
 from pathlib import Path
 import shutil
@@ -88,6 +89,44 @@ class InstallerTests(unittest.TestCase):
             self.assertIn('ninja-master-native "$@"', script)
             self.assertTrue((root / "usr/share/icons/hicolor/256x256/apps/ninja-master.png").is_file())
             self.assertTrue((root / "usr/share/doc/ninja-master/third-party-licenses/test-license.txt").is_file())
+
+    def test_linux_launcher_expansions_default_and_override(self):
+        shell = shutil.which("sh")
+        if not shell or os.name != "posix":
+            self.skipTest("POSIX shell required")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stage = tmp / "stage"
+            fixture(stage, "linux")
+            root = tmp / "installed"
+            linux_tree(stage, root)
+            launcher = root / "usr/bin/ninja-master"
+            script = launcher.read_text()
+            command = 'exec /usr/lib/ninja-master/ninja-master-native "$@"'
+            self.assertIn(command, script)
+
+            # Run the generated wrapper, but point its final exec at a
+            # synthetic program rather than writing into /usr/lib.
+            stub = tmp / "capture environment"
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "${NINJA_MASTER_EXPANSIONS-UNSET}" "$@"\n')
+            stub.chmod(0o755)
+            launcher.write_text(script.replace(command, 'exec "$TEST_EXECUTABLE" "$@"'))
+            home = tmp / "home"
+            xdg = tmp / "data with spaces"
+            custom = tmp / "custom expansions"
+            fallback = home / ".local/share/ninja-master/expansions"
+            cases = [
+                ({}, fallback),
+                ({"XDG_DATA_HOME": str(xdg)}, xdg / "ninja-master/expansions"),
+                ({"XDG_DATA_HOME": str(xdg), "NINJA_MASTER_EXPANSIONS": str(custom)}, custom),
+                ({"XDG_DATA_HOME": "", "NINJA_MASTER_EXPANSIONS": ""}, fallback),
+            ]
+            for overrides, expected in cases:
+                with self.subTest(overrides=overrides):
+                    env = {"HOME": str(home), "TEST_EXECUTABLE": str(stub), **overrides}
+                    result = subprocess.run([shell, str(launcher), "--demo", "--headless"],
+                                            env=env, check=True, text=True, capture_output=True)
+                    self.assertEqual(result.stdout.splitlines(), [str(expected), "--demo", "--headless"])
 
     @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("dpkg-shlibdeps") and shutil.which("cc"), "Debian packaging tools required")
     def test_deb_metadata_and_payload_integrity(self):
