@@ -219,6 +219,110 @@ fn the_samples_survive_an_open_and_save() {
 }
 
 #[test]
+fn a_second_new_pack_cannot_replace_an_existing_pack() {
+    let dir = scratch("save-collision");
+    let mut first = Document::new("my-expansion", "First pack");
+    first.create_layout(FIRST, NEW_COLUMNS);
+    first.paint(FIRST, 0, 31, Brush::Metatile(8));
+    first.save(&dir).unwrap();
+    let manifest = std::fs::read(dir.join(MANIFEST)).unwrap();
+    let layout = dir.join(first.part(FIRST).unwrap().layout.as_ref().unwrap());
+    let original_layout = std::fs::read(&layout).unwrap();
+
+    // New uses the same default id and layout filenames.
+    let mut second = Document::new("my-expansion", "Second pack");
+    second.create_layout(FIRST, NEW_COLUMNS);
+    let error = second.save(&dir).unwrap_err();
+    assert!(error.contains("not empty"), "{error}");
+    assert!(second.path.is_none());
+    assert!(second.dirty());
+    assert_eq!(std::fs::read(dir.join(MANIFEST)).unwrap(), manifest);
+    assert_eq!(std::fs::read(&layout).unwrap(), original_layout);
+
+    // Opening the actual pack still permits a normal save, including an
+    // equivalent path to the same folder.
+    let mut opened = Document::open(&dir).unwrap();
+    opened.set_name("Edited first pack");
+    opened.save(&dir.join(".")).unwrap();
+    assert!(!opened.dirty());
+    assert_eq!(
+        Document::open(&dir).unwrap().manifest().name,
+        "Edited first pack"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_as_requires_a_new_or_empty_destination() {
+    let root = scratch("save-as");
+    let from = root.join("from");
+    let used = root.join("used");
+    let empty = root.join("empty");
+    let mut doc = Document::new("from", "Original");
+    doc.save(&from).unwrap();
+    let mut other = Document::new("other", "Other pack");
+    other.save(&used).unwrap();
+    let original = std::fs::read(used.join(MANIFEST)).unwrap();
+    doc.set_name("Edited");
+    assert!(doc.save(&used).is_err());
+    assert_eq!(doc.path.as_deref(), Some(from.as_path()));
+    assert!(doc.dirty());
+    assert_eq!(std::fs::read(used.join(MANIFEST)).unwrap(), original);
+
+    // A folder without a manifest can still hold unrelated work.
+    let occupied = root.join("occupied");
+    std::fs::create_dir(&occupied).unwrap();
+    std::fs::write(occupied.join("notes.txt"), "keep me").unwrap();
+    assert!(doc.save(&occupied).is_err());
+    assert!(!occupied.join(MANIFEST).exists());
+    assert_eq!(
+        std::fs::read_to_string(occupied.join("notes.txt")).unwrap(),
+        "keep me"
+    );
+
+    std::fs::create_dir(&empty).unwrap();
+    doc.save(&empty).unwrap();
+    assert_eq!(doc.path.as_deref(), Some(empty.as_path()));
+    assert!(!doc.dirty());
+    assert_eq!(Document::open(&empty).unwrap().manifest().name, "Edited");
+    assert_eq!(Document::open(&from).unwrap().manifest().name, "Original");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn opening_a_zip_does_not_allow_overwriting_an_existing_pack() {
+    use std::io::Write;
+
+    let root = scratch("zip-save");
+    let used = root.join("my-expansion");
+    let mut first = Document::new("my-expansion", "First pack");
+    first.save(&used).unwrap();
+    let original = std::fs::read(used.join(MANIFEST)).unwrap();
+
+    let zipped = Document::new("my-expansion", "Zipped pack");
+    let zip_path = root.join("pack.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+    zip.start_file(MANIFEST, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&serde_json::to_vec(zipped.manifest()).unwrap())
+        .unwrap();
+    zip.finish().unwrap();
+
+    let mut opened = Document::open(&zip_path).unwrap();
+    assert!(opened.path.is_none());
+    assert!(opened.save(&used).is_err());
+    assert!(opened.path.is_none());
+    assert_eq!(std::fs::read(used.join(MANIFEST)).unwrap(), original);
+    let fresh = root.join("fresh");
+    opened.save(&fresh).unwrap();
+    assert_eq!(
+        Document::open(&fresh).unwrap().manifest().name,
+        "Zipped pack"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 #[ignore = "requires a user-supplied cartridge"]
 fn the_preview_draws_the_part_and_its_markers() {
     let rom = cartridge();

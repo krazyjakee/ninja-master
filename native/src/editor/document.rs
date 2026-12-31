@@ -203,9 +203,30 @@ impl Document {
         }
     }
 
-    /// Write the pack into `dir` and keep saving there.
+    /// Write the pack into `dir` and keep saving there. Only the folder
+    /// already opened or saved by this document may be overwritten.
     pub fn save(&mut self, dir: &Path) -> Result<()> {
-        self.export(dir)?;
+        let same_folder = self
+            .path
+            .as_ref()
+            .and_then(|path| path.canonicalize().ok())
+            .zip(dir.canonicalize().ok())
+            .is_some_and(|(current, target)| current == target);
+        if !same_folder {
+            match std::fs::read_dir(dir) {
+                Ok(mut entries) => {
+                    if entries.next().is_some() {
+                        return Err(format!(
+                            "{} is not empty; choose a new or empty folder",
+                            dir.display()
+                        ));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("{}: {e}", dir.display())),
+            }
+        }
+        self.write_pack(dir, same_folder)?;
         self.path = Some(dir.to_owned());
         self.saved = Some(self.state.clone());
         Ok(())
@@ -213,6 +234,10 @@ impl Document {
     /// Write the pack into `dir`: the manifest, every layout and sheet its
     /// parts name. Other files in the folder are left alone.
     pub fn export(&self, dir: &Path) -> Result<()> {
+        self.write_pack(dir, true)
+    }
+
+    fn write_pack(&self, dir: &Path, overwrite: bool) -> Result<()> {
         let err = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
         std::fs::create_dir_all(dir).map_err(|e| err(dir, e))?;
         let mut json = serde_json::to_string_pretty(&self.state.manifest)
@@ -243,7 +268,15 @@ impl Document {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| err(parent, e))?;
             }
-            std::fs::write(&path, bytes).map_err(|e| err(&path, e))?;
+            if name == MANIFEST && !overwrite {
+                // Claim the new pack before writing any of its other files.
+                // A second editor saving to this folder must not overwrite it.
+                use std::io::Write;
+                let mut file = std::fs::File::create_new(&path).map_err(|e| err(&path, e))?;
+                file.write_all(&bytes).map_err(|e| err(&path, e))?;
+            } else {
+                std::fs::write(&path, bytes).map_err(|e| err(&path, e))?;
+            }
         }
         Ok(())
     }
