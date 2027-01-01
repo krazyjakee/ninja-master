@@ -343,6 +343,7 @@ pub struct SoundPlayer {
     /// toward `music_gain_target` to avoid clicks.
     music_gain: f64,
     music_gain_target: f64,
+    full_music: bool,
     /// Native: replacement audio (`set_pack`).
     pack: Option<Arc<AudioPack>>,
     /// The pack's file for the current music, whose sequence runs muted.
@@ -368,9 +369,12 @@ impl SoundPlayer {
         if !(8_000..=192_000).contains(&sample_rate) {
             return Err("sound sample rate must be 8000..192000 Hz".into());
         }
-        Ok(Self {
+        Ok(Self::with_samples(rom, sample_rate, Samples::load(rom)?))
+    }
+    fn with_samples(rom: &[u8], sample_rate: u32, samples: Samples) -> Self {
+        Self {
             rom: rom.to_vec(),
-            samples: Samples::load(rom)?,
+            samples,
             sample_rate,
             sample_clock: 0,
             music: Vec::new(),
@@ -393,11 +397,12 @@ impl SoundPlayer {
             stem: Stem::Mix,
             music_gain: 1.0,
             music_gain_target: 1.0,
+            full_music: false,
             pack: None,
             music_voice: None,
             music_replaced: false,
             effect_voices: Vec::new(),
-        })
+        }
     }
     /// Native: play an audio pack's files instead of the commands it
     /// replaces. Current music restarts from its file; effects already
@@ -436,6 +441,10 @@ impl SoundPlayer {
     /// the pause window is open. The change ramps in over 80 ms.
     pub fn set_music_gain(&mut self, gain: f64) {
         self.music_gain_target = gain.clamp(0.0, 1.0);
+    }
+    /// Mix music alongside effects that would take over its channels on the Genesis.
+    pub fn set_full_music(&mut self, enabled: bool) {
+        self.full_music = enabled;
     }
     /// Consume the game communication byte written by sequence command `$E2`
     /// (`$FFF803` in the cartridge). Game logic sees it after this driver
@@ -823,11 +832,12 @@ impl SoundPlayer {
         let music_gain = self.music_gain;
         for track in &mut self.music {
             let value = track.render(&clock);
-            let overridden = self.effects.iter().any(|effect| {
-                !effect.muted
-                    && (effect.active || effect.dac.as_ref().is_some_and(Dac::playing))
-                    && effect.slot() == track.slot()
-            });
+            let overridden = !self.full_music
+                && self.effects.iter().any(|effect| {
+                    !effect.muted
+                        && (effect.active || effect.dac.as_ref().is_some_and(Dac::playing))
+                        && effect.slot() == track.slot()
+                });
             if !overridden && !self.globals.music_paused && !self.music_replaced {
                 let gain = self.stem.gain(track.kind) * music_gain;
                 mixed[0] += value[0] * gain;
@@ -853,3 +863,43 @@ impl SoundPlayer {
 
 #[cfg(test)]
 mod pack_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_music_mixes_both_tracks_on_a_shared_channel() {
+        // Two synthetic PSG tones with different periods, no cartridge needed.
+        let mut rom = vec![0; 0x6a720];
+        rom[..4].copy_from_slice(&[0x81, 8, 0x82, 8]);
+        rom[0x6a71c..].copy_from_slice(&[0x01, 0x00, 0x00, 0x80]);
+        let render = |music: bool, effect: bool, full_music: bool| {
+            let mut player = SoundPlayer::with_samples(&rom, 48_000, Samples::default());
+            if music {
+                player
+                    .music
+                    .push(Track::new(ChannelKind::Psg, 0x80, 0, 0, 1, 0, 0));
+            }
+            if effect {
+                player
+                    .effects
+                    .push(Track::new(ChannelKind::Psg, 0x80, 2, 0, 1, 0, 0));
+            }
+            player.set_full_music(full_music);
+            let mut pcm = [0; 1600];
+            player.render(&mut pcm).unwrap();
+            pcm
+        };
+        let music = render(true, false, false);
+        let effect = render(false, true, false);
+        assert!(music.iter().any(|&s| s != 0));
+        assert!(effect.iter().any(|&s| s != 0));
+        assert_eq!(render(true, true, false), effect);
+        let mix = render(true, true, true);
+        for ((sample, m), e) in mix.into_iter().zip(music).zip(effect) {
+            // The individual tracks round to i16 independently.
+            assert!(sample.abs_diff(m + e) <= 1);
+        }
+    }
+}

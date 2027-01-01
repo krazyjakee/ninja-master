@@ -280,6 +280,11 @@ failure. PNG encoding runs in a background worker; holding F12 saves once.
 **Saves** provides eight slots. **Art packs** lets you select custom artwork or
 return to the original graphics from your ROM.
 
+In **F1 → Audio**, enable **Keep all music channels during sound effects**
+to hear the full soundtrack even when an effect uses the same channel.
+Leave it off for the original Genesis mix (the default). The setting takes
+effect immediately and persists across restarts.
+
 **Audio packs** replace music, sound effects and voices with your own Ogg
 Vorbis or WAV files (mono or stereo, any sample rate). Drop a pack folder or ZIP
 into the `audio-packs` folder the tab shows and choose it from **Audio**; the

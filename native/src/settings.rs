@@ -141,6 +141,8 @@ pub struct Settings {
     /// Master volume, 0..=100 percent.
     pub volume: u8,
     pub muted: bool,
+    /// Keep synthesized music audible when effects use the same channels.
+    pub full_music: bool,
     /// Selected audio pack, relative to the audio pack folder; empty for the
     /// synthesized soundtrack.
     pub audio_pack: String,
@@ -167,6 +169,7 @@ impl Default for Settings {
             crt_curvature: 25,
             volume: MAX_VOLUME,
             muted: false,
+            full_music: false,
             audio_pack: String::new(),
             controller: String::new(),
             keyboard: Bindings::default_keyboard(),
@@ -272,7 +275,7 @@ impl Settings {
                 _ => Applied::Invalid,
             },
             ("display", "integer_scale" | "widescreen" | "smooth_wave_effects" | "crt")
-            | ("audio", "muted") => match parse_bool(value) {
+            | ("audio", "muted" | "full_music") => match parse_bool(value) {
                 Some(enabled) => {
                     if key == "widescreen" {
                         self.widescreen = enabled;
@@ -282,6 +285,8 @@ impl Settings {
                         self.crt = enabled;
                     } else if section == "display" {
                         self.integer_scale = enabled;
+                    } else if key == "full_music" {
+                        self.full_music = enabled;
                     } else {
                         self.muted = enabled;
                     }
@@ -404,8 +409,8 @@ impl Settings {
         out.push_str(&format!("\n[art]\npack = {}\n", self.art_pack));
         extras(&mut out, "art");
         out.push_str(&format!(
-            "\n[audio]\nvolume = {}\nmuted = {}\npack = {}\n",
-            self.volume, self.muted, self.audio_pack
+            "\n[audio]\nvolume = {}\nmuted = {}\nfull_music = {}\npack = {}\n",
+            self.volume, self.muted, self.full_music, self.audio_pack
         ));
         extras(&mut out, "audio");
         out.push_str(&format!("\n[input]\ncontroller = {}\n", self.controller));
@@ -641,6 +646,7 @@ mod tests {
         assert_eq!(settings.scale, DEFAULT_SCALE);
         assert!(!settings.fullscreen);
         assert_eq!(settings.volume, 100);
+        assert!(!settings.full_music);
     }
 
     #[test]
@@ -663,6 +669,7 @@ mod tests {
             crt_curvature: 35,
             volume: 40,
             muted: true,
+            full_music: true,
             audio_pack: "Arranged soundtrack.zip".into(),
             controller: "Test controller".into(),
             ..Settings::default()
@@ -695,10 +702,10 @@ mod tests {
     #[test]
     fn presentation_settings_reject_invalid_values() {
         let (settings, warnings) = Settings::parse(
-            "[display]\naspect = 3\nscanlines = 101\ninteger_scale = perhaps\ncrt = perhaps\ncrt_curvature = 101\n[audio]\nmuted = nope\n",
+            "[display]\naspect = 3\nscanlines = 101\ninteger_scale = perhaps\ncrt = perhaps\ncrt_curvature = 101\n[audio]\nmuted = nope\nfull_music = nope\n",
         );
         assert_eq!(settings, Settings::default());
-        assert_eq!(warnings.len(), 6);
+        assert_eq!(warnings.len(), 7);
     }
 
     #[test]

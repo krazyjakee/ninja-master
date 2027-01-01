@@ -74,6 +74,14 @@ impl Panel {
                         ui,
                         "Mute preserves your chosen volume and keeps sound synthesis running.",
                     );
+                    ui.checkbox(
+                        "Keep all music channels during sound effects",
+                        &mut settings.full_music,
+                    );
+                    help(
+                        ui,
+                        "Off by default. On the Genesis, sound effects temporarily take over music channels.",
+                    );
                     ui.separator();
                     ui.text(format!("Current track: {}", info.track));
                     ui.text_disabled(if info.audio_available {
