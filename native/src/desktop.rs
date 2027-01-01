@@ -786,6 +786,9 @@ pub(super) fn run(
                 latch.set_held(map.mask(&keys, &pads, &settings.controller));
             }
             let gain = settings.gain();
+            if let Some(player) = soundtrack.as_mut() {
+                player.set_full_music(settings.full_music);
+            }
             for _ in 0..ticks {
                 let mut input = if options.scripted {
                     if options.sound {
